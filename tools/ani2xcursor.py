@@ -1,7 +1,7 @@
 """Converte os .ani do tema Windows em um tema Xcursor para Linux.
 
 Uso: python3 ani2xcursor.py <pasta windows> <pasta saida do tema>
-Requer Pillow. Tamanhos 32/48/64/96 (Xcursor nao comprime: 128/256 deixariam o tema enorme).
+Requer Pillow. Copia todos os tamanhos ate 96 px presentes nos .ani.
 """
 import io, os, struct, sys
 from PIL import Image
