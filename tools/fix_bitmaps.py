@@ -5,6 +5,8 @@
 - Help2, IBeam, SizeNS, SizeAll: o brilho encostava na borda de cima; desce o desenho 1 px
   (o hotspot desce junto, entao o clique continua no mesmo ponto do desenho).
 
+- Todos: remove manchas soltas quase invisiveis (ex.: borrao no quadro 2 do Help2 original).
+
 Uso: python3 tools/fix_bitmaps.py windows
 """
 import os, struct, sys
@@ -46,7 +48,26 @@ def write_cur(im, hot):
     dib = struct.pack("<IiiHHIIiiII", 40, w, h * 2, 1, 32, 0, len(px) + len(mask), 0, 0, 0, 0) + b"".join(rows) + bytes(mask)
     return struct.pack("<HHH", 0, 2, 1) + struct.pack("<BBBBHHII", w % 256, h % 256, 0, 0, hot[0], hot[1], len(dib), 22) + dib
 
-for name, (newhot, dy) in FIX.items():
+def despeckle(im):
+    """Apaga grupos de pixels desconectados do desenho cuja opacidade maxima e < 16."""
+    a = im.getchannel("A").load(); W, H = im.size; seen = set(); out = im.copy(); po = out.load()
+    for y0 in range(H):
+        for x0 in range(W):
+            if not a[x0, y0] or (x0, y0) in seen: continue
+            comp, st = [], [(x0, y0)]; seen.add((x0, y0))
+            while st:
+                x, y = st.pop(); comp.append((x, y))
+                for i in (-1, 0, 1):
+                    for j in (-1, 0, 1):
+                        q = (x + i, y + j)
+                        if 0 <= q[0] < W and 0 <= q[1] < H and q not in seen and a[q]:
+                            seen.add(q); st.append(q)
+            if max(a[p] for p in comp) < 16:
+                for p in comp: po[p] = (0, 0, 0, 0)
+    return out
+
+for name in sorted(f for f in os.listdir(D) if f.endswith(".ani")):
+    newhot, dy = FIX.get(name, (None, 0))
     p = os.path.join(D, name); b = open(p, "rb").read()
     out = b""
     for cid, pos, sz in chunks(b, 12, len(b)):
@@ -54,9 +75,10 @@ for name, (newhot, dy) in FIX.items():
         if cid == b"LIST" and data[:4] == b"fram":
             icons = b""
             for c2, p2, s2 in chunks(b, pos + 4, pos + sz):
-                im, hot = read_cur(b[p2:p2 + s2])
+                im, hot = read_cur(b[p2:p2 + s2]); im = despeckle(im)
                 if dy:
-                    assert im.getchannel("A").getbbox()[3] + dy <= im.height - 1, name
+                    cut = im.getchannel("A").crop((0, im.height - dy, im.width, im.height)).getextrema()[1]
+                    assert cut <= 2, name   # so perde sombra invisivel (alpha <= 2)
                     im = im.transform(im.size, Image.AFFINE, (1, 0, 0, 0, 1, -dy))
                 hx, hy = newhot or hot
                 icons += chunk(b"icon", write_cur(im, (hx, hy + dy)))

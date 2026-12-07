@@ -19,7 +19,7 @@ Formato Xcursor animado, com aliases para os nomes X11/CSS (GNOME, KDE, XFCE, Wa
 ## Regenerar
 ```sh
 python3 -m venv .venv && .venv/bin/pip install pillow
-.venv/bin/python tools/rgb.py "<pasta Comix Black and Red>" windows   # recolore para RGB
+.venv/bin/python tools/rgb.py "<pasta Comix Black and Red>" windows   # recolore (sem --sem-sombra)
 .venv/bin/python tools/fix_bitmaps.py windows                          # hotspots e margens
 .venv/bin/python tools/ani2xcursor.py windows linux/Comix-Black-RGB    # tema Linux
 ```
