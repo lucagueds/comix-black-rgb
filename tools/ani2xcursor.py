@@ -1,9 +1,11 @@
 """Converte os .ani do tema Windows em um tema Xcursor para Linux.
 
 Uso: python3 ani2xcursor.py <pasta windows> <pasta saida do tema>
-Sem dependencias externas (so stdlib).
+Requer Pillow. Tamanhos 32/48/64/96 (Xcursor nao comprime: 128/256 deixariam o tema enorme).
 """
-import os, struct, sys
+import io, os, struct, sys
+from PIL import Image
+KEEP = {32, 48, 64, 96}
 
 SRC, OUT = sys.argv[1], sys.argv[2]
 NAME = "Comix Black RGB"
@@ -42,14 +44,15 @@ def parse_cur(d):
         w, h, _, _, hx, hy, sz, off = struct.unpack_from("<BBBBHHII", d, 6 + 16 * i)
         w, h = w or 256, h or 256
         img = d[off:off + sz]
+        if w not in KEEP: continue
         if img[:8] == b"\x89PNG\r\n\x1a\n":
-            raise SystemExit("PNG dentro do .cur nao suportado por este script")
-        hs = struct.unpack_from("<I", img, 0)[0]
-        rows = [img[hs + y * w * 4: hs + (y + 1) * w * 4] for y in range(h)][::-1]
+            im = Image.open(io.BytesIO(img)).convert("RGBA")
+        else:
+            hs = struct.unpack_from("<I", img, 0)[0]
+            im = Image.frombytes("RGBA", (w, h), img[hs:hs + w * h * 4], "raw", "BGRA").transpose(Image.FLIP_TOP_BOTTOM)
         px = []
-        for row in rows:
-            for x in range(w):
-                b_, g, r, a = row[4 * x:4 * x + 4]
+        raw = im.tobytes()
+        for r, g, b_, a in zip(raw[0::4], raw[1::4], raw[2::4], raw[3::4]):
                 px.append((a << 24) | ((r * a // 255) << 16) | ((g * a // 255) << 8) | (b_ * a // 255))
         out.append((w, h, hx, hy, px))
     return out
