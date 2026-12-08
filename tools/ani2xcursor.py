@@ -91,5 +91,5 @@ for fname, (main, aliases) in MAP.items():
         if os.path.lexists(p): os.remove(p)
         os.symlink(main, p)
 open(os.path.join(OUT, "index.theme"), "w").write(f"[Icon Theme]\nName={NAME}\nComment=Comix preto com contorno RGB animado\nInherits=default\n")
-open(os.path.join(OUT, "cursor.theme"), "w").write(f"[Icon Theme]\nName={NAME}\nInherits={NAME}\n")
+open(os.path.join(OUT, "cursor.theme"), "w").write(f"[Icon Theme]\nName={NAME}\nInherits=default\n")
 print("ok ->", OUT)

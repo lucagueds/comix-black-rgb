@@ -65,9 +65,20 @@ def strip_shadow(im):
     return out
 
 # ------------------------------------------------------------------ recolor
+LMIN = 0.20  # luminancia minima do contorno: sem isso o azul puro (0.07) quase some no fundo escuro
+
+def _lin(v): return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+def _lum(c): return 0.2126 * _lin(c[0]) + 0.7152 * _lin(c[1]) + 0.0722 * _lin(c[2])
+
 def hue_rgb(h):
-    r, g, b = colorsys.hsv_to_rgb(h % 1.0, 1.0, 1.0)
-    return r, g, b
+    c = colorsys.hsv_to_rgb(h % 1.0, 1.0, 1.0)
+    if _lum(c) >= LMIN: return c
+    lo, hi = 0.0, 1.0                     # clareia (mistura com branco) so o trecho azul/violeta
+    for _ in range(30):
+        t = (lo + hi) / 2
+        if _lum(tuple(x + (1 - x) * t for x in c)) < LMIN: lo = t
+        else: hi = t
+    return tuple(x + (1 - x) * hi for x in c)
 
 def recolor(im, h):
     hr, hg, hb = hue_rgb(h)
