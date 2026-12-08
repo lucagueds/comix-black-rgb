@@ -149,8 +149,14 @@ def build_one(fname):
 os.makedirs(OUT, exist_ok=True)
 names, preview = [], {}
 for role, fname in ROLES:
-    out, hot, step = build_one(fname)
     name = os.path.splitext(fname)[0] + ".ani"
+    if not os.path.exists(os.path.join(SRC, fname)):     # o zip do Black and Red nao traz Pin/Person
+        if not os.path.exists(os.path.join(OUT, name)):
+            print(f"{role:12} {fname} nao existe na origem, pulando"); continue
+        out, hot, step = load(os.path.join(OUT, name))   # mantem o .ani que ja esta na pasta de saida
+        names.append((role, name)); preview[role] = (out, step)
+        print(f"{role:12} {name:18} mantido (sem original)"); continue
+    out, hot, step = build_one(fname)
     open(os.path.join(OUT, name), "wb").write(ani(out, hot, step))
     names.append((role, name)); preview[role] = (out, step)
     print(f"{role:12} {name:18} {len(out)} quadros x {step} jiffies")
@@ -159,9 +165,9 @@ for role, fname in ROLES:
 N = 36; S = 3; cell = 32 * S + 8
 gif = []
 for k in range(N):
-    fr = Image.new("RGBA", (len(ROLES) * cell, 2 * cell), (255, 255, 255, 255))
-    fr.paste(Image.new("RGBA", (len(ROLES) * cell, cell), (36, 36, 40, 255)), (0, cell))
-    for i, (role, _) in enumerate(ROLES):
+    fr = Image.new("RGBA", (len(names) * cell, 2 * cell), (255, 255, 255, 255))
+    fr.paste(Image.new("RGBA", (len(names) * cell, cell), (36, 36, 40, 255)), (0, cell))
+    for i, (role, _) in enumerate(names):
         frames, step = preview[role]
         im = frames[int(k * 5 / step) % len(frames)].resize((32 * S, 32 * S), Image.NEAREST)
         for row in (0, 1): fr.alpha_composite(im, (i * cell + 4, row * cell + 4))

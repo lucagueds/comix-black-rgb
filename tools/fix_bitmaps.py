@@ -16,6 +16,8 @@ D = sys.argv[1]
 FIX = {  # arquivo: (novo hotspot no desenho original, deslocamento vertical)
     "Help2.ani": ((4, 1), 1),
     "UpArrow.ani": ((22, 2), 0),
+    "Pin.ani": ((4, 1), 1),      # mesma base do Help2
+    "Person.ani": ((4, 1), 1),
     "IBeam.ani": (None, 1),
     "SizeNS.ani": (None, 1),
     "SizeAll.ani": (None, 1),
@@ -69,6 +71,13 @@ def despeckle(im):
 for name in sorted(f for f in os.listdir(D) if f.endswith(".ani")):
     newhot, dy = FIX.get(name, (None, 0))
     p = os.path.join(D, name); b = open(p, "rb").read()
+    if dy:   # com a sombra original inteira, descer pode cortar a sombra no rodape: entao nao desce
+        for cid, pos, sz in chunks(b, 12, len(b)):
+            if cid == b"LIST" and b[pos:pos + 4] == b"fram":
+                for c2, p2, s2 in chunks(b, pos + 4, pos + sz):
+                    im = read_cur(b[p2:p2 + s2])[0]
+                    if im.getchannel("A").crop((0, im.height - dy, im.width, im.height)).getextrema()[1] > 2:
+                        print(name, "nao desce: cortaria a sombra"); dy = 0; break
     out = b""
     for cid, pos, sz in chunks(b, 12, len(b)):
         data = b[pos:pos + sz]

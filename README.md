@@ -19,9 +19,9 @@ Formato Xcursor animado, com aliases para os nomes X11/CSS (GNOME, KDE, XFCE, Wa
 ## Regenerar
 ```sh
 python3 -m venv .venv && .venv/bin/pip install pillow
-.venv/bin/python tools/rgb.py "<pasta Comix Black and Red>" windows   # recolore (sem --sem-sombra)
+.venv/bin/python -I tools/pin_person.py "<pasta Comix Black and Red>" "<pasta com Pin.ani/Person.ani do commit 0b30efd>"   # cria Pin.cur/Person.cur
+.venv/bin/python tools/rgb.py "<pasta Comix Black and Red>" windows   # recolore (mantem a sombra original)
 .venv/bin/python tools/fix_bitmaps.py windows                          # hotspots e margens
-.venv/bin/python tools/bordas_sombra.py windows                        # bordas limpas + sombra nova
 .venv/bin/python tools/ani2xcursor.py windows linux/Comix-Black-RGB    # tema Linux
 ```
 
