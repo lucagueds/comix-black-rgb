@@ -6,7 +6,7 @@ import sys, os, struct, colorsys
 from PIL import Image
 
 SRC, OUT = sys.argv[1], sys.argv[2]
-CYCLE = 180  # duracao do ciclo de cor em jiffies (1/60 s) = 3 s
+CYCLE = 360  # duracao do ciclo de cor em jiffies (1/60 s) = 6 s
 
 # ------------------------------------------------------------------ leitura
 def parse_cur(b):
@@ -162,7 +162,7 @@ for role, fname in ROLES:
     print(f"{role:12} {name:18} {len(out)} quadros x {step} jiffies")
 
 # ------------------------------------------------------------------ preview GIF animado
-N = 36; S = 3; cell = 32 * S + 8
+N = CYCLE // 5; S = 3; cell = 32 * S + 8
 gif = []
 for k in range(N):
     fr = Image.new("RGBA", (len(names) * cell, 2 * cell), (255, 255, 255, 255))
