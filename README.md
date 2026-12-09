@@ -30,8 +30,15 @@ Pin e Person não existem no Black and Red original: são montados a partir do H
 No Linux cada cursor também responde pelos nomes antigos/CSS equivalentes (lista em `tools/ani2xcursor.py`).
 
 ## Windows (`windows/`)
-- **Rápido (sem admin):** clique com o botão direito em `Instalar.ps1` → *Executar com PowerShell*. Instala em `%LOCALAPPDATA%\Cursors` e aplica.
+- **Rápido (sem admin):** dê dois cliques em `Instalar.bat` (ou botão direito em `Instalar.ps1` → *Executar com PowerShell*). Instala em `%LOCALAPPDATA%\Cursors` e aplica; se der erro, a janela fica aberta mostrando a mensagem.
 - **Clássico:** botão direito em `install.inf` → *Instalar*, depois escolha "Comix Black RGB" em Painel de Controle → Mouse → Ponteiros.
+
+## Variante Fluxo — só Windows (`windows-fluxo/`)
+Mesmo desenho, mesmos 17 cursores, mas a borda não troca de cor inteira: mostra **3 cores do arco-íris por vez**, em faixas de cima para baixo, que **descem** continuamente (volta completa em ~6 s).
+
+![preview fluxo](windows-fluxo/preview.gif)
+
+Instala igual ao Windows normal (`Instalar.bat` ou `install.inf`); o esquema aparece como "Comix Black RGB Fluxo".
 
 ## Linux (`linux/`)
 ```sh
@@ -44,9 +51,10 @@ Formato Xcursor animado, com aliases para os nomes X11/CSS (GNOME, KDE, XFCE, Wa
 ```sh
 python3 -m venv .venv && .venv/bin/pip install pillow
 .venv/bin/python -I tools/pin_person.py "<pasta Comix Black and Red>" "<pasta com Pin.ani/Person.ani do commit 0b30efd>"   # cria Pin.cur/Person.cur
-.venv/bin/python tools/rgb.py "<pasta Comix Black and Red>" windows   # recolore (mantem a sombra original)
+.venv/bin/python -I tools/rgb.py "<pasta Comix Black and Red>" windows --sombra-menor   # recolore (sombra original, um pouco menor e mais perto)
 .venv/bin/python tools/fix_bitmaps.py windows                          # hotspots e margens
 .venv/bin/python tools/ani2xcursor.py windows linux/Comix-Black-RGB    # tema Linux
+.venv/bin/python -I tools/rgb.py "<pasta Comix Black and Red>" windows-fluxo --fluxo --sombra-menor && .venv/bin/python tools/fix_bitmaps.py windows-fluxo   # variante Fluxo
 ```
 
 ## Créditos e licença

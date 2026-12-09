@@ -1,9 +1,12 @@
 """Gera 'Comix Black RGB' a partir do 'Comix Black and Red': o vermelho vira um ciclo arco-iris animado.
 
-Uso: python -I rgb.py "<pasta Comix Black and Red>" "<pasta de saida>"
+Uso: python -I rgb.py "<pasta Comix Black and Red>" "<pasta de saida>" [--fluxo]
+
+--fluxo: em vez do cursor inteiro trocar de cor, a borda mostra 3 cores vizinhas do arco-iris
+         em faixas de cima para baixo, e as faixas descem continuamente (tema "Comix Black RGB Fluxo").
 """
 import sys, os, struct, colorsys
-from PIL import Image
+from PIL import Image, ImageFilter, ImageChops
 
 SRC, OUT = sys.argv[1], sys.argv[2]
 CYCLE = 360  # duracao do ciclo de cor em jiffies (1/60 s) = 6 s
@@ -37,6 +40,119 @@ def load(path):
     return [f[0] for f in frames], frames[0][1], rate
 
 NO_SHADOW = "--sem-sombra" in sys.argv
+FLUXO = "--fluxo" in sys.argv
+SOMBRA_FORMA = "--sombra-forma" in sys.argv   # redesenha a sombra original com o formato do cursor
+SOMBRA_MENOR = "--sombra-menor" in sys.argv   # mesma sombra original, so menor e mais perto do cursor
+MENOR = dict(escala=0.75, sobe=0.35)           # tamanho da sombra (1 = original); sobe = fracao da projecao original
+
+PROJ_MIN = 5                                   # so diminui sombras que se projetam pelo menos isso (px)
+
+def sombra_menor(im, dy):
+    """Separa a sombra original do desenho, encolhe (em volta do centro do desenho) e sobe; mantem a projecao."""
+    W, H = im.size; px = im.load()
+    M = _core(im); pm = M.load()
+    perto = [[any(pm[x + i, y + j] for i in (-2, -1, 0, 1, 2) for j in (-2, -1, 0, 1, 2)
+                  if 0 <= x + i < W and 0 <= y + j < H) for x in range(W)] for y in range(H)]
+    # campo da sombra: alpha do preto fora do desenho; embaixo do desenho e desconhecido -> preenche por difusao
+    S = [[0.0 if perto[y][x] else float(px[x, y][3] if max(px[x, y][:3]) < 30 else 0) for x in range(W)] for y in range(H)]
+    for _ in range(60):
+        for y in range(H):
+            for x in range(W):
+                if perto[y][x]:
+                    v = [S[y + j][x + i] for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= x + i < W and 0 <= y + j < H]
+                    S[y][x] = sum(v) / len(v)
+    sh = Image.new("L", (W, H)); ps = sh.load()
+    for y in range(H):
+        for x in range(W): ps[x, y] = min(255, round(S[y][x]))
+    ys = [y for y in range(H) for x in range(W) if pm[x, y]]; xs = [x for y in range(H) for x in range(W) if pm[x, y]]
+    cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+    e = MENOR["escala"]   # saida(x,y) <- entrada(cx + (x-cx)/e, cy + (y+sobe-cy)/e)
+    sh = sh.transform((W, H), Image.AFFINE, (1 / e, 0, cx - cx / e, 0, 1 / e, cy - cy / e + MENOR["sobe"] * dy / e), Image.BILINEAR)
+    # nao recorta o desenho (o recorte estragava o aro escuro do "No"): perto do desenho fica o pixel original,
+    # e de 1 a 6 px de distancia passa suave da sombra original para a nova
+    D = _dist(M); psh = sh.load(); out = im.copy(); po = out.load()
+    for y in range(H):
+        for x in range(W):
+            w = min(1.0, max(0.0, (D[y][x] - 1) / 5))
+            if w <= 0: continue
+            r, g, b, a = px[x, y]
+            if max(r, g, b) >= 30 and a > 20: continue          # pixel colorido (brilho/borda): nao e sombra
+            po[x, y] = (0, 0, 0, round(a * (1 - w) + psh[x, y] * w))
+    return out
+
+def _dist(M):
+    """Distancia (chebyshev, px) de cada pixel ate o desenho."""
+    W, H = M.size; pm = M.load(); INF = 99
+    D = [[0 if pm[x, y] else INF for x in range(W)] for y in range(H)]
+    for _ in range(W):
+        mudou = False
+        for y in range(H):
+            for x in range(W):
+                if D[y][x]:
+                    v = min([D[y + j][x + i] for i in (-1, 0, 1) for j in (-1, 0, 1) if 0 <= x + i < W and 0 <= y + j < H]) + 1
+                    if v < D[y][x]: D[y][x] = v; mudou = True
+        if not mudou: break
+    return D
+
+BLUR_FORMA, REFORCO = 2.3, 1.35                # menos borrao que o original (aparece o formato) e um pouco mais escura
+
+def _core(im):
+    px = im.load(); W, H = im.size
+    M = Image.new("L", (W, H)); pm = M.load()
+    for y in range(H):
+        for x in range(W):
+            r, g, b, a = px[x, y]
+            if a >= 150 or (a >= 70 and max(r, g, b) >= 120): pm[x, y] = 255
+    return M
+
+def _sombra(M, dx, dy, blur, opac):
+    W, H = M.size
+    m = M.transform((W, H), Image.AFFINE, (1, 0, -dx, 0, 1, -dy), Image.BILINEAR)
+    return m.filter(ImageFilter.GaussianBlur(blur)).point(lambda v: round(v * opac))
+
+def mede_sombra(im):
+    """Acha deslocamento, borrao e opacidade da sombra original (melhor ajuste do desenho deslocado+borrado)."""
+    import itertools
+    M = _core(im); pm = M.load(); px = im.load(); W, H = im.size
+    perto = lambda x, y: any(pm[x + i, y + j] for i in (-1, 0, 1) for j in (-1, 0, 1) if 0 <= x + i < W and 0 <= y + j < H)
+    obs = [(x, y, px[x, y][3]) for y in range(H) for x in range(W) if not perto(x, y)]
+    best = None
+    for dx, dy, bl in itertools.product((0, 0.5, 1, 1.5, 2), (2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6), (1.5, 2, 2.5, 3, 3.5)):
+        p = _sombra(M, dx, dy, bl, 1).load()
+        xs = [(p[x, y], a) for x, y, a in obs]
+        k = sum(u * v for u, v in xs) / (sum(u * u for u, _ in xs) or 1)
+        e = sum((v - k * u) ** 2 for u, v in xs)
+        if best is None or e < best[0]: best = (e, dx, dy, bl, k)
+    return best[1:]
+
+def _encosta(m):
+    """Alpha maximo na moldura do quadro (2 linhas embaixo: fix_bitmaps pode descer o desenho 1 px)."""
+    W, H = m.size; p = m.load()
+    return max([p[x, y] for x in range(W) for y in (0, H - 2, H - 1)] + [p[x, y] for y in range(H) for x in (0, W - 1)])
+
+def _moldura(W, H, fade=3):
+    """Mascara que some suave nos ultimos px do quadro: a sombra esmaece em vez de ser cortada reta.
+    Embaixo deixa 1 px a mais (fix_bitmaps pode descer o desenho 1 px)."""
+    m = Image.new("L", (W, H)); p = m.load()
+    for y in range(H):
+        for x in range(W):
+            d = min(x + 0.5, W - x - 0.5, y + 0.5, H - y - 1.5)
+            p[x, y] = round(255 * max(0.0, min(1.0, d / fade)))
+    return m
+
+def shape_shadow(originais, frames):
+    """Mesma posicao/projecao da sombra original, mas desenhada a partir do formato do cursor."""
+    dx, dy, bl, k = mede_sombra(originais[0])
+    W, H = frames[0].size
+    masks = [_core(f) for f in frames]
+    blur = BLUR_FORMA
+    print(f"  {CUR}: sombra original dx={dx} dy={dy} borrao {bl} -> {blur:.1f}")
+    out = []
+    for f, m in zip(frames, masks):
+        sh = ImageChops.multiply(_sombra(m, dx, dy, blur, k * REFORCO), _moldura(W, H))
+        o = Image.merge("RGBA", (Image.new("L", (W, H), 0),) * 3 + (sh,))
+        o.alpha_composite(f); out.append(o)
+    return out
 
 def strip_shadow(im):
     """Remove a sombra: pixels pretos puros e semitransparentes fora do desenho."""
@@ -80,10 +196,27 @@ def hue_rgb(h):
         else: hi = t
     return tuple(x + (1 - x) * hi for x in c)
 
-def recolor(im, h):
+# fluxo: 6 cores (vermelho, amarelo, verde, ciano, azul, magenta), 3 visiveis por vez na altura do desenho
+CORES, VISIVEIS, MACIEZ = 6, 3, 0.6    # MACIEZ: 0 = faixas secas, 1 = degrade continuo
+ALTURA_MIN = 22                        # cursores baixos (ex.: SizeWE) usam no minimo esta altura: evita salto de cor entre linhas
+
+def hue_fluxo(h, s):
+    """h = fase do ciclo (0..1), s = altura no desenho (0 = topo, 1 = base) -> matiz."""
+    f = h * CORES - s * VISIVEIS + VISIVEIS     # h cresce -> cada cor desce
+    i, t = int(f // 1), f % 1
+    a = 0.5 - MACIEZ / 2
+    t = 0 if t < a else 1 if t > 1 - a else (t - a) / (1 - 2 * a)
+    t = t * t * (3 - 2 * t)
+    return (i + t) / CORES
+
+def recolor(im, h, faixa=None):
+    """faixa = (y0, y1) da altura do desenho; so usado no modo --fluxo."""
     hr, hg, hb = hue_rgb(h)
     px = im.load(); out = im.copy(); po = out.load()
     for y in range(im.height):
+        if FLUXO:
+            y0, y1 = faixa
+            hr, hg, hb = hue_rgb(hue_fluxo(h, min(1, max(0, (y + 0.5 - y0) / max(1, y1 - y0)))))
         for x in range(im.width):
             r, g, b, a = px[x, y]
             if a == 0: continue
@@ -130,10 +263,50 @@ ROLES = [("Arrow", "Arrow.cur"), ("Help", "Help2.ani"), ("AppStarting", "AppStar
          ("SizeNS", "SizeNS.cur"), ("SizeWE", "SizeWE.cur"), ("SizeNWSE", "SizeNWSE.cur"), ("SizeNESW", "SizeNESW.cur"),
          ("SizeAll", "SizeAll.cur"), ("UpArrow", "UpArrow.cur"), ("Hand", "Hand.cur"), ("Pin", "Pin.cur"), ("Person", "Person.cur")]
 
+def limpa_sombra(im):
+    """Conserta a sombra (2+ px longe do desenho): tira buracos/degraus e a mancha colorida.
+    - buraco ou degrau: o pixel nunca fica mais claro que 85% da media borrada dos vizinhos;
+    - pico isolado: nao fica mais escuro que 1,6x essa media;
+    - a sombra do original tem partes avermelhadas que o recolor pintava de arco-iris: vira preto neutro."""
+    W, H = im.size; px = im.load()
+    M = _core(im); D = _dist(M)
+    longe = [[D[y][x] >= 2 for x in range(W)] for y in range(H)]
+    F = [[float(px[x, y][3]) if longe[y][x] else 0.0 for x in range(W)] for y in range(H)]
+    for _ in range(40):                                  # embaixo/perto do desenho: preenche por difusao
+        for y in range(H):
+            for x in range(W):
+                if not longe[y][x]:
+                    v = [F[y + j][x + i] for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)) if 0 <= x + i < W and 0 <= y + j < H]
+                    F[y][x] = sum(v) / len(v)
+    img = Image.new("L", (W, H)); pi = img.load()
+    for y in range(H):
+        for x in range(W): pi[x, y] = min(255, round(F[y][x]))
+    B = img.filter(ImageFilter.GaussianBlur(1.0)).load()
+    out = im.copy(); po = out.load()
+    for y in range(H):
+        for x in range(W):
+            if not longe[y][x]: continue
+            a = px[x, y][3]; b = B[x, y]
+            a = max(a, round(0.85 * b)); a = min(a, round(1.6 * b + 6))
+            po[x, y] = (0, 0, 0, a)
+    return out
+
 def build_one(fname):
+    global CUR; CUR = fname
     frames, hot, rate = load(os.path.join(SRC, fname))
-    if NO_SHADOW:
+    originais = frames
+    if NO_SHADOW or SOMBRA_FORMA:
         frames = [strip_shadow(f) for f in frames]
+    if SOMBRA_FORMA:
+        frames = shape_shadow(originais, frames)
+    if SOMBRA_MENOR:
+        dy = mede_sombra(frames[0])[1]          # projecao original deste cursor
+        if dy >= PROJ_MIN:                     # sombra curta (mao, I, setas de mover...) ja e pequena: fica a original
+            frames = [sombra_menor(f, dy) for f in frames]
+        else:
+            print(f"  {fname}: sombra curta (projecao {dy} px), mantida original")
+    if not (NO_SHADOW or SOMBRA_FORMA):
+        frames = [limpa_sombra(f) for f in frames]
     if rate is None:                      # estatico: 36 quadros x 5 jiffies = 3 s
         step = 5
         seq = [frames[0]] * (CYCLE // step)
@@ -143,7 +316,12 @@ def build_one(fname):
         step = rate if rate <= 5 else max(d for d in range(1, 6) if total % d == 0)
         n = total // step
         seq = [frames[(i * step // rate) % len(frames)] for i in range(n)]
-    out = [recolor(f, i / len(seq)) for i, f in enumerate(seq)]
+    ys = [y for f in frames for y in range(f.height) for x in range(f.width) if f.getpixel((x, y))[3] >= 150]
+    y0, y1 = min(ys), max(ys) + 1         # altura do desenho (sem a sombra)
+    if y1 - y0 < ALTURA_MIN:              # estica a faixa em volta do centro
+        c = (y0 + y1) / 2; y0, y1 = c - ALTURA_MIN / 2, c + ALTURA_MIN / 2
+    faixa = (y0, y1)
+    out = [recolor(f, i / len(seq), faixa) for i, f in enumerate(seq)]
     return out, hot, step
 
 os.makedirs(OUT, exist_ok=True)
@@ -176,7 +354,7 @@ gif[0].save(os.path.join(OUT, "preview.gif"), save_all=True, append_images=gif[1
 gif[0].save(os.path.join(OUT, "preview.png"))
 
 # ------------------------------------------------------------------ instaladores
-T = "Comix Black RGB"
+T = "Comix Black RGB Fluxo" if FLUXO else "Comix Black RGB"
 paths = ",".join(f"%10%\\%CUR_DIR%\\%{r}%" for r, _ in names)
 inf = f"""; {T} - clique com o botao direito > Instalar
 ; Baseado em ComixCursors (Jens Luetkens, GPL) / Black and Red (Zack_Leonhart, CC BY-NC)
@@ -204,26 +382,45 @@ open(os.path.join(OUT, "install.inf"), "w", encoding="utf-8").write(inf)
 
 roles_ps = "\n".join(f"    '{r}' = '{n}'" for r, n in names)
 ps1 = f"""# Instala e APLICA o tema "{T}" so para o usuario atual (sem admin).
+# Se der erro, a janela fica aberta mostrando a mensagem.
 $ErrorActionPreference = 'Stop'
-$src  = Split-Path -Parent $MyInvocation.MyCommand.Path
-$dest = Join-Path $env:LOCALAPPDATA 'Cursors\\{T}'
-New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item (Join-Path $src '*.ani') $dest -Force
-$roles = [ordered]@{{
+try {{
+    $src  = Split-Path -Parent $MyInvocation.MyCommand.Path
+    $dest = Join-Path $env:LOCALAPPDATA 'Cursors\\{T}'
+    $anis = Get-ChildItem -Path $src -Filter '*.ani'
+    if (-not $anis) {{ throw "Nenhum .ani encontrado em '$src'. Extraia o zip inteiro antes de executar." }}
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    $anis | Unblock-File -ErrorAction SilentlyContinue
+    Copy-Item $anis.FullName $dest -Force
+    $roles = [ordered]@{{
 {roles_ps}
+    }}
+    $key = 'HKCU:\\Control Panel\\Cursors'
+    if (-not (Test-Path "$key\\Schemes")) {{ New-Item -Path "$key\\Schemes" -Force | Out-Null }}
+    $paths = @()
+    foreach ($r in $roles.GetEnumerator()) {{
+        $p = '%LOCALAPPDATA%\\Cursors\\{T}\\' + $r.Value
+        New-ItemProperty -Path $key -Name $r.Key -Value $p -PropertyType ExpandString -Force | Out-Null
+        $paths += $p
+    }}
+    Set-ItemProperty -Path $key -Name '(default)' -Value '{T}'
+    New-ItemProperty -Path "$key\\Schemes" -Name '{T}' -Value ($paths -join ',') -PropertyType ExpandString -Force | Out-Null
+    if (-not ('CursorTheme.Native' -as [type])) {{
+        Add-Type -Namespace CursorTheme -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(int a, int b, System.IntPtr c, int d);'
+    }}
+    [CursorTheme.Native]::SystemParametersInfo(0x57, 0, [IntPtr]::Zero, 3) | Out-Null
+    Write-Host '{T} aplicado.' -ForegroundColor Green
+}} catch {{
+    Write-Host ''
+    Write-Host 'ERRO ao instalar:' -ForegroundColor Red
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    Write-Host ('Linha ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.InvocationInfo.Line.Trim())
 }}
-$key = 'HKCU:\\Control Panel\\Cursors'
-$paths = @()
-foreach ($r in $roles.GetEnumerator()) {{
-    $p = '%LOCALAPPDATA%\\Cursors\\{T}\\' + $r.Value
-    New-ItemProperty -Path $key -Name $r.Key -Value $p -PropertyType ExpandString -Force | Out-Null
-    $paths += $p
-}}
-Set-ItemProperty -Path $key -Name '(default)' -Value '{T}'
-New-ItemProperty -Path "$key\\Schemes" -Name '{T}' -Value ($paths -join ',') -PropertyType ExpandString -Force | Out-Null
-Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(int a,int b,System.IntPtr c,int d);'
-[W.U]::SystemParametersInfo(0x57, 0, [IntPtr]::Zero, 3) | Out-Null
-Write-Host '{T} aplicado.'
+Write-Host ''
+Read-Host 'Pressione Enter para fechar'
 """
 open(os.path.join(OUT, "Instalar.ps1"), "w", encoding="utf-8-sig").write(ps1)
+# atalho que roda o .ps1 sem esbarrar na politica de execucao (arquivo baixado da internet)
+open(os.path.join(OUT, "Instalar.bat"), "w", newline="\r\n").write(
+    '@echo off\npowershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Instalar.ps1"\n')
 print("ok")
